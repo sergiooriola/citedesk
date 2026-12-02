@@ -1,7 +1,12 @@
 import asyncio
 from collections.abc import Sequence
+from dataclasses import replace
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
-from citedesk import Draft, Generation, Reply, Turn, Usage
+import pytest
+
+from citedesk import Draft, Entry, Generation, Knowledge, Reply, Turn, Usage
 from citedesk.deployment import Deployment
 from citedesk.exam import Case, Claim, Exam, Judgement, Judging, Report, Run
 
@@ -28,12 +33,14 @@ class AnsweringModel:
     def __init__(self, generations: dict[str, Generation]) -> None:
         self.generations = generations
         self.asked: list[str] = []
+        self.instructions = ""
         self.in_flight = 0
         self.most_in_flight = 0
         self.in_flight_at_first_reply: int | None = None
 
-    async def generate(self, *, instructions: str, turns: Sequence[Turn]) -> Generation:  # noqa: ARG002
+    async def generate(self, *, instructions: str, turns: Sequence[Turn]) -> Generation:
         self.asked.append(turns[-1].text)
+        self.instructions = instructions
         self.in_flight += 1
         self.most_in_flight = max(self.most_in_flight, self.in_flight)
         await asyncio.sleep(0)
@@ -51,11 +58,12 @@ def examine(
     deployment: Deployment,
     generations: dict[str, Generation],
     *judgings: Judging,
-    **options: int,
+    concurrency: int = 4,
+    day: date | None = None,
 ) -> tuple[Report, AnsweringModel, ScriptedJudge]:
     model = AnsweringModel(generations)
     judge = ScriptedJudge(*(judgings or (BACKED,)))
-    exam = Exam(deployment=deployment, model=model, judge=judge, **options)
+    exam = Exam(deployment=deployment, model=model, judge=judge, concurrency=concurrency, day=day)
     cases = [case for case in (HOURS, FEES) if case.ask in generations]
     return asyncio.run(exam.run(cases, runs=3)), model, judge
 
@@ -298,3 +306,51 @@ def test_the_report_lays_out_the_totals_and_every_run(deployment: Deployment) ->
         "readings": 2,
         "judgement": {"claims": [{"text": "It is £4,000.", "entry_ids": []}], "language": "en"},
     }
+
+
+def test_the_whole_exam_goes_by_the_entries_in_force_on_its_day(deployment: Deployment) -> None:
+    fair = Entry(id="FAIR-01", question="When?", answer="On 28 January.", expires=date(2027, 1, 28))
+    dated = replace(
+        deployment,
+        knowledge=Knowledge([fair, *deployment.knowledge]),
+        time_zone=ZoneInfo("Europe/Madrid"),
+    )
+    generations = {HOURS.ask: completed(ANSWER)}
+
+    _, model, judge = examine(dated, generations, day=date(2027, 1, 28))
+    assert '<entry id="FAIR-01">' in model.instructions
+    assert '<entry id="FAIR-01">' in judge.instructions
+
+    _, model, judge = examine(dated, generations, day=date(2027, 1, 29))
+    assert "FAIR-01" not in model.instructions
+    assert "FAIR-01" not in judge.instructions
+
+
+def test_without_a_day_each_run_goes_by_the_day_it_starts_on(
+    deployment: Deployment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fair = Entry(id="FAIR-01", question="When?", answer="On 28 January.", expires=date(2027, 1, 28))
+    dated = replace(
+        deployment,
+        knowledge=Knowledge([fair, *deployment.knowledge]),
+        time_zone=ZoneInfo("Europe/Madrid"),
+    )
+    today = date(2027, 1, 27)
+
+    def day(_: Deployment, at: datetime | None = None) -> date:  # noqa: ARG001
+        return today
+
+    monkeypatch.setattr(Deployment, "day", day)
+    model = AnsweringModel({HOURS.ask: completed(ANSWER)})
+    judge = ScriptedJudge(BACKED)
+    exam = Exam(deployment=dated, model=model, judge=judge)
+
+    today = date(2027, 1, 28)
+    asyncio.run(exam.run([HOURS], runs=1))
+    assert '<entry id="FAIR-01">' in model.instructions
+    assert '<entry id="FAIR-01">' in judge.instructions
+
+    today = date(2027, 1, 29)
+    asyncio.run(exam.run([HOURS], runs=1))
+    assert "FAIR-01" not in model.instructions
+    assert "FAIR-01" not in judge.instructions
