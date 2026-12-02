@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections import Counter
 from datetime import date
 from typing import TYPE_CHECKING
@@ -35,7 +34,9 @@ class Entry(BaseModel):
     id: str = Field(min_length=1)
     question: str = Field(min_length=1)
     answer: str = Field(min_length=1)
-    expires: date | None = None
+    # Strict, so that only a YYYY-MM-DD day is read: by default a number, or a string of
+    # digits, would be taken for seconds since 1970 and the entry would expire unnoticed.
+    expires: date | None = Field(default=None, strict=True)
 
     def in_force(self, day: date) -> bool:
         """Say whether the entry may still be said on a day: until the end of its last one."""
@@ -77,8 +78,8 @@ class Knowledge:
             if not line.strip():
                 continue
             try:
-                entries.append(Entry.model_validate(json.loads(line)))
-            except (json.JSONDecodeError, ValidationError) as error:
+                entries.append(Entry.model_validate_json(line))
+            except ValidationError as error:
                 message = f"{path.name}, line {number}: not a valid entry."
                 raise KnowledgeError(message) from error
         return cls(entries)

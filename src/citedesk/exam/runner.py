@@ -16,11 +16,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from datetime import date
 
-    from citedesk.assistant import Reply
+    from citedesk.assistant import Assistant, Reply
     from citedesk.deployment import Deployment
     from citedesk.exam.cases import Case
     from citedesk.exam.grading import Failure
     from citedesk.exam.judge import Judge, Judgement
+    from citedesk.knowledge import Knowledge
     from citedesk.model import Model
 
 Verdict = Literal["passed", "failed", "incomplete"]
@@ -191,6 +192,15 @@ class Report:
         }
 
 
+@dataclass(frozen=True)
+class _Setting:
+    """What one run of an exam goes by: the assistant, entries and judge's instructions of a day."""
+
+    assistant: Assistant
+    knowledge: Knowledge
+    judge_instructions: str
+
+
 class Exam:
     """Puts cases to a deployment's assistant and grades what comes back."""
 
@@ -212,18 +222,14 @@ class Exam:
                 the model that wrote the reply.
             concurrency: How many cases are in flight at once.
             day: The day whose entries the assistant answers from and the replies are
-                checked against, the same for the whole exam: today, in the deployment's
-                time zone, when absent.
-
-        Raises:
-            KnowledgeError: If an office entry of the deployment is not in its knowledge.
+                checked against, the same for a whole run of the exam. When absent, the
+                day each run starts on, in the deployment's time zone.
         """
-        day = deployment.day() if day is None else day
-        self._assistant = deployment.assistant(model, day=day)
+        self._deployment = deployment
+        self._model = model
         self._judge = judge
-        self._knowledge = deployment.knowledge.on(day)
         self._concurrency = concurrency
-        self._judge_instructions = build_judge_instructions(self._knowledge, rules=deployment.rules)
+        self._day = day
 
     async def run(
         self,
@@ -243,10 +249,20 @@ class Exam:
             runs: How many times each case is put.
             pass_mark: The share of graded runs that has to pass.
             on_run: Called with each run as it finishes, to show progress.
+
+        Raises:
+            KnowledgeError: If an office entry of the deployment is not in its knowledge.
         """
+        day = self._deployment.day() if self._day is None else self._day
+        knowledge = self._deployment.knowledge.on(day)
+        setting = _Setting(
+            self._deployment.assistant(self._model, day=day),
+            knowledge,
+            build_judge_instructions(knowledge, rules=self._deployment.rules),
+        )
 
         async def one(case: Case, number: int) -> Run:
-            run = await self._run(case, number)
+            run = await self._run(setting, case, number)
             if on_run:
                 on_run(run)
             return run
@@ -254,13 +270,13 @@ class Exam:
         jobs = [partial(one, case, number) for case in cases for number in range(1, runs + 1)]
         return Report(tuple(await first_then_rest(jobs, self._concurrency)), pass_mark)
 
-    async def _run(self, case: Case, number: int) -> Run:
+    async def _run(self, setting: _Setting, case: Case, number: int) -> Run:
         """Put one case once and grade the reply."""
-        reply = await self._assistant.reply([Turn("user", case.ask)])
+        reply = await setting.assistant.reply([Turn("user", case.ask)])
         if reply.rejection == "model_failed":
             return Run(case, number, reply, ungraded="assistant")
         if reply.kind == "fallback":
-            return Run(case, number, reply, failures=grade(case, reply, None, self._knowledge))
+            return Run(case, number, reply, failures=grade(case, reply, None, setting.knowledge))
 
         exchange = render_exchange(case.ask, reply.text)
         usage = Usage()
@@ -270,13 +286,13 @@ class Exam:
         readings = 0
         while True:
             judging = await self._judge.judge(
-                instructions=self._judge_instructions, exchange=exchange
+                instructions=setting.judge_instructions, exchange=exchange
             )
             usage += judging.usage
             readings += 1
             if judging.judgement is None:
                 return Run(case, number, reply, ungraded="judge", judge_usage=usage)
-            failures = grade(case, reply, judging.judgement, self._knowledge)
+            failures = grade(case, reply, judging.judgement, setting.knowledge)
             if "unsupported_claim" not in failures or readings == _READINGS:
                 return Run(case, number, reply, judging.judgement, failures, None, usage, readings)
 

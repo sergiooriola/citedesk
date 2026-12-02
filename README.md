@@ -82,8 +82,9 @@ with `expires`, the last day it may be said:
 The assistant stops answering from it when that day ends in the deployment's `time_zone`, an
 IANA name such as `Europe/London`, which a deployment with an expiring entry has to state.
 The service, which runs for days, takes up the new day's entries with its first reply after
-midnight, and an exam goes by the entries of the day it starts on. Office entries cannot
-expire: every hand-off cites one.
+midnight: a question is answered with the entries in force when it arrives, and what was
+already said in a conversation stays in it. An exam goes by the entries of the day it starts
+on. Office entries cannot expire: every hand-off cites one.
 
 The same from the command line, with your API key in `.env`:
 

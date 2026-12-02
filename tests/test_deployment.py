@@ -236,3 +236,8 @@ def test_its_assistant_answers_from_the_entries_in_force_on_the_day(tmp_path: Pa
     )
     assert "FAIR-01" not in model.instructions
     assert (the_day_after.kind, the_day_after.rejection) == ("fallback", "unknown_entry")
+
+
+def test_a_moment_without_a_time_zone_is_refused(deployment: Deployment) -> None:
+    with pytest.raises(ValueError, match="without a time zone"):
+        deployment.day(datetime(2027, 1, 28, 23, 30))  # noqa: DTZ001 - the naive moment under test

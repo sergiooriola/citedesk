@@ -1,8 +1,10 @@
 import asyncio
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from citedesk import Draft, Entry, Generation, Knowledge, Reply, Turn, Usage
 from citedesk.deployment import Deployment
@@ -321,4 +323,28 @@ def test_the_whole_exam_goes_by_the_entries_in_force_on_its_day(deployment: Depl
 
     _, model, judge = examine(dated, generations, day=date(2027, 1, 29))
     assert "FAIR-01" not in model.instructions
+    assert "FAIR-01" not in judge.instructions
+
+
+def test_without_a_day_each_run_goes_by_the_day_it_starts_on(
+    deployment: Deployment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fair = Entry(id="FAIR-01", question="When?", answer="On 28 January.", expires=date(2027, 1, 28))
+    dated = replace(
+        deployment,
+        knowledge=Knowledge([fair, *deployment.knowledge]),
+        time_zone=ZoneInfo("Europe/Madrid"),
+    )
+    today = date(2027, 1, 28)
+
+    def day(_: Deployment, at: datetime | None = None) -> date:  # noqa: ARG001
+        return today
+
+    monkeypatch.setattr(Deployment, "day", day)
+    judge = ScriptedJudge(BACKED)
+    exam = Exam(deployment=dated, model=AnsweringModel({HOURS.ask: completed(ANSWER)}), judge=judge)
+
+    today = date(2027, 1, 29)
+    asyncio.run(exam.run([HOURS], runs=1))
+
     assert "FAIR-01" not in judge.instructions

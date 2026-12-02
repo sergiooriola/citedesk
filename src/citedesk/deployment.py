@@ -240,8 +240,15 @@ class Deployment:
 
         Args:
             at: The moment, with its time zone. Now when absent.
+
+        Raises:
+            ValueError: If the moment has no time zone: it would be read in the computer's.
         """
-        return (at or datetime.now(UTC)).astimezone(self.time_zone or UTC).date()
+        at = datetime.now(UTC) if at is None else at
+        if at.utcoffset() is None:
+            message = "A moment without a time zone cannot be placed in a day."
+            raise ValueError(message)
+        return at.astimezone(self.time_zone or UTC).date()
 
     def assistant(self, model: Model, *, day: date | None = None) -> Assistant:
         """Build this deployment's assistant on top of a model, with the entries of a day.

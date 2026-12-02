@@ -46,6 +46,9 @@ def test_a_file_is_read_ignoring_blank_lines_and_extra_fields(tmp_path: Path) ->
         '{"id": "A-1", "question": "Q1?", "answer": "   "}',
         '{"id": "A-1", "question": "Q1?", "answer": "A1.", "expires": "2027-02-30"}',
         '{"id": "A-1", "question": "Q1?", "answer": "A1.", "expires": "28/01/2027"}',
+        '{"id": "A-1", "question": "Q1?", "answer": "A1.", "expires": "20270128"}',
+        '{"id": "A-1", "question": "Q1?", "answer": "A1.", "expires": 20270128}',
+        '{"id": "A-1", "question": "Q1?", "answer": "A1.", "expires": "2027-01-28T00:00:00"}',
     ],
 )
 def test_a_line_that_is_not_an_entry_is_reported_by_its_number(tmp_path: Path, line: str) -> None:
