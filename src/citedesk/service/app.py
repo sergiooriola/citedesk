@@ -23,7 +23,9 @@ from citedesk.service.limits import Clocks, DailyBudget, RateLimiter
 from citedesk.service.records import Exchange, Recorder
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
+    from collections.abc import Callable, Coroutine
+
+    from citedesk.assistant import Assistant
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +96,8 @@ class Parts:
         gate: Decides who may use the service. By default, whoever the deployment's
             `access` lists, or everyone when it has none.
         recorder: Keeps each exchange. By default, none: nothing of what is said is kept.
-        clocks: Where the rate limits and the budget read the time from.
+        clocks: Where the rate limits, the budget and the entries in force read the time
+            from.
     """
 
     gate: Gate | None = None
@@ -127,8 +130,8 @@ def create_app(
         raise DeploymentError(message)
     prices = deployment.prices
     limits = deployment.limits
-    assistant = deployment.assistant(model)
     parts = parts or Parts()
+    assistants = _DailyAssistant(deployment, model, now=parts.clocks.now)
     gate = parts.gate or (TokenGate(deployment.access) if deployment.access else None)
     recorder = parts.recorder
     per_client = RateLimiter(limits.client_requests_per_minute, clock=parts.clocks.seconds)
@@ -181,7 +184,7 @@ def create_app(
             return spent
 
         started = time.perf_counter()
-        sent = await assistant.reply(turns)
+        sent = await assistants.today().reply(turns)
         cost = prices.cost(sent.usage)
         budget.spend(cost)
         ms = int((time.perf_counter() - started) * 1000)
@@ -205,6 +208,36 @@ def create_app(
         return answer
 
     return app
+
+
+class _DailyAssistant:
+    """The deployment's assistant with the entries in force today.
+
+    Which entries are in force depends on the day in the deployment's time zone, so a service
+    that runs for days builds its assistant again, with the new day's entries, on the first
+    reply of each day.
+    """
+
+    def __init__(
+        self, deployment: Deployment, model: Model, *, now: Callable[[], datetime]
+    ) -> None:
+        """Build the assistant of the current day.
+
+        Raises:
+            KnowledgeError: If an office entry of the deployment is not in its knowledge.
+        """
+        self._deployment = deployment
+        self._model = model
+        self._now = now
+        self._day = deployment.day(now())
+        self._assistant = deployment.assistant(model, day=self._day)
+
+    def today(self) -> Assistant:
+        """Return the assistant of the current day, building it if the day has changed."""
+        day = self._deployment.day(self._now())
+        if day != self._day:
+            self._day, self._assistant = day, self._deployment.assistant(self._model, day=day)
+        return self._assistant
 
 
 def _exchange(request: ReplyRequest, answer: ReplyResponse, usd: float, ms: int) -> Exchange:

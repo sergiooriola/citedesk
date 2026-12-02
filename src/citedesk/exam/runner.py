@@ -14,6 +14,7 @@ from citedesk.model import Turn, Usage
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from datetime import date
 
     from citedesk.assistant import Reply
     from citedesk.deployment import Deployment
@@ -194,7 +195,13 @@ class Exam:
     """Puts cases to a deployment's assistant and grades what comes back."""
 
     def __init__(
-        self, *, deployment: Deployment, model: Model, judge: Judge, concurrency: int = 4
+        self,
+        *,
+        deployment: Deployment,
+        model: Model,
+        judge: Judge,
+        concurrency: int = 4,
+        day: date | None = None,
     ) -> None:
         """Set up the exam of one deployment.
 
@@ -204,17 +211,19 @@ class Exam:
             judge: The model that checks each reply against the entries. It should not be
                 the model that wrote the reply.
             concurrency: How many cases are in flight at once.
+            day: The day whose entries the assistant answers from and the replies are
+                checked against, the same for the whole exam: today, in the deployment's
+                time zone, when absent.
 
         Raises:
             KnowledgeError: If an office entry of the deployment is not in its knowledge.
         """
-        self._assistant = deployment.assistant(model)
+        day = deployment.day() if day is None else day
+        self._assistant = deployment.assistant(model, day=day)
         self._judge = judge
-        self._knowledge = deployment.knowledge
+        self._knowledge = deployment.knowledge.on(day)
         self._concurrency = concurrency
-        self._judge_instructions = build_judge_instructions(
-            deployment.knowledge, rules=deployment.rules
-        )
+        self._judge_instructions = build_judge_instructions(self._knowledge, rules=deployment.rules)
 
     async def run(
         self,

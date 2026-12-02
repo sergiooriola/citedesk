@@ -67,7 +67,9 @@ def test_a_case_that_names_an_unknown_entry_is_refused(
 ) -> None:
     case = {"id": "A", "ask": "Hours?", "expect": "answer", "entry_ids": ["DAY-01", "DAY-99"]}
 
-    with pytest.raises(ExamError, match="A names entries the knowledge does not have: DAY-99"):
+    with pytest.raises(
+        ExamError, match="A names entries that are not in the knowledge, or have expired: DAY-99"
+    ):
         load_cases(write(tmp_path, case), knowledge)
 
 

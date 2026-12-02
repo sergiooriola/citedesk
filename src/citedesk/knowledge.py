@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from datetime import date
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -18,13 +19,27 @@ class KnowledgeError(ValueError):
 
 
 class Entry(BaseModel):
-    """One reviewed question and its answer."""
+    """One reviewed question and its answer.
+
+    Attributes:
+        id: The identifier the assistant cites the entry by.
+        question: The question the entry answers.
+        answer: The reviewed answer.
+        expires: The last day the entry may be said, for an answer that stops being true,
+            such as an event's date. It is counted in the deployment's time zone. None
+            when the entry does not expire.
+    """
 
     model_config = ConfigDict(frozen=True, extra="ignore", str_strip_whitespace=True)
 
     id: str = Field(min_length=1)
     question: str = Field(min_length=1)
     answer: str = Field(min_length=1)
+    expires: date | None = None
+
+    def in_force(self, day: date) -> bool:
+        """Say whether the entry may still be said on a day: until the end of its last one."""
+        return self.expires is None or day <= self.expires
 
 
 class Knowledge:
@@ -50,8 +65,9 @@ class Knowledge:
     def from_jsonl(cls, path: Path) -> Knowledge:
         """Read entries from a file with one JSON object per line.
 
-        Each object needs `id`, `question` and `answer`; other fields are ignored, so a file
-        exported with review metadata can be used as it is.
+        Each object needs `id`, `question` and `answer`, and may have `expires`, a
+        YYYY-MM-DD day. Other fields are ignored, so a file exported with review metadata can
+        be used as it is.
 
         Raises:
             KnowledgeError: If a line is not a valid entry, or the entries cannot be used.
@@ -66,6 +82,14 @@ class Knowledge:
                 message = f"{path.name}, line {number}: not a valid entry."
                 raise KnowledgeError(message) from error
         return cls(entries)
+
+    def on(self, day: date) -> Knowledge:
+        """Keep the entries that may still be said on a day, in the order they were written.
+
+        Raises:
+            KnowledgeError: If every entry has expired by then.
+        """
+        return Knowledge([entry for entry in self if entry.in_force(day)])
 
     def __contains__(self, entry_id: object) -> bool:
         """Say whether an identifier belongs to an entry."""
