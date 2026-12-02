@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
-from datetime import date
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -34,9 +35,25 @@ class Entry(BaseModel):
     id: str = Field(min_length=1)
     question: str = Field(min_length=1)
     answer: str = Field(min_length=1)
-    # Strict, so that only a YYYY-MM-DD day is read: by default a number, or a string of
-    # digits, would be taken for seconds since 1970 and the entry would expire unnoticed.
-    expires: date | None = Field(default=None, strict=True)
+    expires: date | None = None
+
+    @field_validator("expires", mode="before")
+    @classmethod
+    def _a_day_as_written(cls, value: object) -> object:
+        """Take a day only as a date or as YYYY-MM-DD text.
+
+        Left to itself, pydantic reads a number, or a string of digits such as 20270306, as
+        seconds since 1970: the entry would have expired long ago, and nobody would know.
+
+        Raises:
+            ValueError: If the value is anything else, or not a day of the calendar.
+        """
+        if value is None or (isinstance(value, date) and not isinstance(value, datetime)):
+            return value
+        if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            return date.fromisoformat(value)
+        message = "expires has to be a YYYY-MM-DD day"
+        raise ValueError(message)
 
     def in_force(self, day: date) -> bool:
         """Say whether the entry may still be said on a day: until the end of its last one."""

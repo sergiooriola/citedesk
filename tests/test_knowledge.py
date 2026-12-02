@@ -91,3 +91,19 @@ def test_knowledge_whose_every_entry_has_expired_is_refused() -> None:
 
     with pytest.raises(KnowledgeError, match="no entries"):
         Knowledge([entry]).on(date(2027, 1, 29))
+
+
+@pytest.mark.parametrize("expires", ["2027-01-28", date(2027, 1, 28)])
+def test_an_expiry_day_is_taken_as_text_or_as_a_date(expires: object) -> None:
+    entry = Entry.model_validate(
+        {"id": "A-1", "question": "Q?", "answer": "A.", "expires": expires}
+    )
+
+    assert entry.expires == date(2027, 1, 28)
+    assert Entry.model_validate(entry.model_dump(mode="json")) == entry
+
+
+@pytest.mark.parametrize("expires", [0, 20270128, "20270128", "2027-01-28T00:00:00", "2027-02-30"])
+def test_an_expiry_that_is_not_a_day_as_written_is_refused(expires: object) -> None:
+    with pytest.raises(ValueError, match="expires"):
+        Entry.model_validate({"id": "A-1", "question": "Q?", "answer": "A.", "expires": expires})

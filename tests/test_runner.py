@@ -335,16 +335,22 @@ def test_without_a_day_each_run_goes_by_the_day_it_starts_on(
         knowledge=Knowledge([fair, *deployment.knowledge]),
         time_zone=ZoneInfo("Europe/Madrid"),
     )
-    today = date(2027, 1, 28)
+    today = date(2027, 1, 27)
 
     def day(_: Deployment, at: datetime | None = None) -> date:  # noqa: ARG001
         return today
 
     monkeypatch.setattr(Deployment, "day", day)
+    model = AnsweringModel({HOURS.ask: completed(ANSWER)})
     judge = ScriptedJudge(BACKED)
-    exam = Exam(deployment=dated, model=AnsweringModel({HOURS.ask: completed(ANSWER)}), judge=judge)
+    exam = Exam(deployment=dated, model=model, judge=judge)
+
+    today = date(2027, 1, 28)
+    asyncio.run(exam.run([HOURS], runs=1))
+    assert '<entry id="FAIR-01">' in model.instructions
+    assert '<entry id="FAIR-01">' in judge.instructions
 
     today = date(2027, 1, 29)
     asyncio.run(exam.run([HOURS], runs=1))
-
+    assert "FAIR-01" not in model.instructions
     assert "FAIR-01" not in judge.instructions
