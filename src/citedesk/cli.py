@@ -127,13 +127,17 @@ async def _ask(args: argparse.Namespace) -> int:
 
 async def _exam(args: argparse.Namespace) -> int:
     deployment = Deployment.from_file(args.deployment)
-    cases = load_cases(args.cases, deployment.knowledge)
+    # One day for the whole exam, so that the cases, the assistant and the judge all go by
+    # the same entries even if it runs past midnight.
+    day = deployment.day()
+    cases = load_cases(args.cases, deployment.knowledge.on(day))
     model, effort = _model(deployment, args)
     exam = Exam(
         deployment=deployment,
         model=AnthropicModel(model=model, effort=effort),
         judge=AnthropicJudge(model=args.judge_model, effort=args.judge_effort),
         concurrency=args.concurrency,
+        day=day,
     )
     print(
         f"{len(cases)} cases x {args.runs} runs. Assistant: {model}, effort {effort}. "
@@ -249,6 +253,8 @@ def _summary(report: Report) -> str:
         f"passed    {report.passed} ({report.pass_rate:.1%}; the pass mark is "
         f"{report.pass_mark:.0%})",
         f"critical  {report.critical}",
+        f"blocking  {', '.join(report.blocking) or '-'}",
+        f"one-off   {', '.join(report.one_off) or '-'}",
         f"failures  {by_failure or '-'}",
         f"tokens    assistant: {_tokens(report.assistant_usage)}",
         f"          judge: {_tokens(report.judge_usage)}",

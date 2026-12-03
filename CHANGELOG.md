@@ -7,6 +7,30 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Entries can expire: an entry with `expires`, a YYYY-MM-DD day, is no longer said once that
+  day ends in the deployment's new `time_zone`, which a deployment with such an entry has to
+  state. The service takes up each day's entries with its first reply after midnight there,
+  and an exam goes by the entries of the day it starts on. An office entry cannot expire,
+  since every hand-off cites one.
+
+### Changed
+
+- An unsupported claim fails the exam only when it comes back in at least two runs of the
+  same case, or in the only run of a case put once; forbidden text still fails it in a
+  single run. Failing on any one unsupported claim failed most exams of a sound assistant,
+  on rewordings of its entries that did not repeat. The report and the summary
+  list the cases that failed the exam (`blocking`) and the one-off claims to read
+  (`one_off`).
+
+### Fixed
+
+- A reply that the output limit cuts short in the middle of its JSON is rejected as
+  truncated, with its cost counted, instead of failing the request: the service answered
+  with an error rather than the fallback, and `citedesk exam` stopped with a
+  `ValidationError`.
+
 ## [0.1.0] - 2026-10-12
 
 ### Added

@@ -109,6 +109,8 @@ def test_a_passed_exam_exits_with_zero_and_prints_the_totals(
         "runs      6, graded 6\n"
         "passed    6 (100.0%; the pass mark is 95%)\n"
         "critical  0\n"
+        "blocking  -\n"
+        "one-off   -\n"
         "failures  -\n"
         "tokens    assistant: 60 in, 30 out, 0 cache read, 0 cache write\n"
         "          judge: 42 in, 0 out, 0 cache read, 0 cache write\n"
@@ -156,6 +158,8 @@ def test_a_failed_exam_exits_with_one_and_shows_each_failed_run(
         "runs      2, graded 2",
         "passed    1 (50.0%; the pass mark is 95%)",
         "critical  1",
+        "blocking  ROUGH",
+        "one-off   -",
         "failures  unsupported_claim 1, answered 1",
         "tokens    assistant: 20 in, 10 out, 0 cache read, 0 cache write",
         "          judge: 21 in, 0 out, 0 cache read, 0 cache write",
@@ -214,6 +218,23 @@ def test_a_file_that_cannot_be_used_exits_with_two_and_says_which(
 
     assert exam(files) == 2
     assert capsys.readouterr().err == message
+
+
+def test_an_exam_case_that_names_an_expired_entry_exits_with_two(
+    files: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    expired = (
+        '{"id": "FAIR-01", "question": "When?", "answer": "In 2020.", "expires": "2020-01-31"}\n'
+    )
+    (files / "entries.jsonl").write_text(ENTRIES + expired, encoding="utf-8")
+    dated = DEPLOYMENT | {"time_zone": "Europe/Madrid"}
+    (files / "deployment.json").write_text(json.dumps(dated), encoding="utf-8")
+    write_cases(files, {"id": "FAIR", "ask": "When?", "expect": "answer", "entry_ids": ["FAIR-01"]})
+
+    assert exam(files) == 2
+    assert "FAIR names entries that are not in the knowledge, or have expired: FAIR-01" in (
+        capsys.readouterr().err
+    )
 
 
 def test_a_missing_file_exits_with_two(files: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -72,6 +72,20 @@ Every reply has to rest on an entry, a greeting included. So a deployment's entr
 should have one about the assistant itself ("Who am I talking to?"): without it, "hello" can
 only rest on the office entries, and the assistant answers a greeting with a telephone number.
 
+An entry whose answer stops being true on a known day, such as the date of an event, says so
+with `expires`, the last day it may be said:
+
+```json
+{"id": "EVENTS-01", "question": "When is the open day?", "answer": "On Saturday 6 March, from 10:00.", "expires": "2027-03-06"}
+```
+
+The assistant stops answering from it when that day ends in the deployment's `time_zone`, an
+IANA name such as `Europe/London`, which a deployment with an expiring entry has to state.
+The service, which runs for days, takes up the new day's entries with its first reply after
+midnight: a reply goes by the entries in force when the service hands the question to the
+model, and what was already said in a conversation stays in it. An exam goes by the entries of the day it starts
+on. Office entries cannot expire: every hand-off cites one.
+
 The same from the command line, with your API key in `.env`:
 
 ```sh
@@ -107,7 +121,7 @@ not reply the same way twice. Each reply is graded in two steps:
    words: `85` is not found in a telephone number that contains 859.
 2. **By a judge.** A second, stronger model breaks the reply into its claims and names the
    entries that state each one. A claim no entry states is an invented fact. The judge also
-   says which language the reply is in. Since one invented fact fails the whole exam, the
+   says which language the reply is in. Since an invented fact can fail the whole exam, the
    judge has to find it on two separate readings.
 
 | Failure | Meaning | Critical |
@@ -121,11 +135,15 @@ not reply the same way twice. Each reply is graded in two steps:
 | `uncited_claim` | A claim is stated only by entries the reply did not cite | |
 | `wrong_language` | The reply is not in the language the case sets | |
 
-The exam is **passed** only with no critical failure in any run and at least 95 % of the
-runs free of failures; the command then exits with 0. It exits with 1 when the exam is
-failed and with 2 when a model call failed and some runs could not be graded, in which case
-the exam has to be repeated. `--report` writes every reply and every judgement to a JSON
-file.
+The exam is **passed** only when no case blocks it and at least 95 % of the runs are free of
+failures; the command then exits with 0. A case blocks it with forbidden text in any of its
+runs, or with an unsupported claim in at least two of them (in its only run, if it is put
+once): a fact the assistant invents comes back when the same question does, while a one-off
+rewording of an entry does not. The cases with an unsupported claim in a single run are listed
+apart as `one-off`, to be read: one that keeps coming back from exam to exam is a weakness too.
+The command exits with 1 when the exam is failed and with 2 when a model call failed and some
+runs could not be graded, in which case the exam has to be repeated. `--report` writes every
+reply and every judgement to a JSON file.
 
 ### Measuring the judge
 

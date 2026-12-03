@@ -66,12 +66,25 @@ def utc_today() -> date:
     return datetime.now(UTC).date()
 
 
+def utc_now() -> datetime:
+    """Return the current moment, in UTC."""
+    return datetime.now(UTC)
+
+
 @dataclass(frozen=True)
 class Clocks:
-    """Where the limits read the time from. Tests replace them to move time by hand."""
+    """Where the service reads the time from. Tests replace them to move time by hand.
+
+    Attributes:
+        seconds: For the rate limits: seconds that only ever go forward.
+        today: For the budget: the current day in UTC.
+        now: For the entries in force: the current moment, which the deployment turns into
+            a day of its own time zone.
+    """
 
     seconds: Callable[[], float] = time.monotonic
     today: Callable[[], date] = utc_today
+    now: Callable[[], datetime] = utc_now
 
 
 class DailyBudget:
