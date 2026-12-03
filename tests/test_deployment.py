@@ -1,10 +1,12 @@
 import asyncio
 import json
+from datetime import UTC, date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
-from citedesk import Generation, KnowledgeError, Turn, Usage
+from citedesk import Draft, Generation, KnowledgeError, Turn, Usage
 from citedesk.deployment import Access, Deployment, DeploymentError, Limits, Prices, Records
 
 from .conftest import ScriptedModel
@@ -12,6 +14,10 @@ from .conftest import ScriptedModel
 ENTRIES = (
     '{"id": "DAY-01", "question": "What are the hours?", "answer": "From 8:45 to 15:30."}\n'
     '{"id": "OFFICE-01", "question": "How do I reach the office?", "answer": "Call 555 0100."}\n'
+)
+FAIR = (
+    '{"id": "FAIR-01", "question": "When is the fair?", "answer": "On 28 January 2027.", '
+    '"expires": "2027-01-28"}\n'
 )
 
 
@@ -25,6 +31,12 @@ def write(folder: Path, **changes: object) -> Path:
     } | changes
     path = folder / "deployment.json"
     path.write_text(json.dumps(content), encoding="utf-8")
+    return path
+
+
+def write_with_the_fair(folder: Path, **changes: object) -> Path:
+    path = write(folder, **changes)
+    (folder / "entries.jsonl").write_text(ENTRIES + FAIR, encoding="utf-8")
     return path
 
 
@@ -134,6 +146,7 @@ def test_the_entries_file_is_found_next_to_the_deployment_file(
         {"access": {"issuer": "x", "jwks_url": "http://id.example/keys", "subjects": ["a"]}},
         {"records": {"url": "http://records.example"}},
         {"records": {"url": "https://records.example", "fields": {"question": "pregunta"}}},
+        {"time_zone": "Europe/Nowhere"},
         {"unexpected": True},
     ],
 )
@@ -161,3 +174,70 @@ def test_an_office_entry_missing_from_the_entries_is_refused(tmp_path: Path) -> 
 
     with pytest.raises(KnowledgeError, match="OFFICE-09"):
         deployment.assistant(ScriptedModel(Generation("failed")))
+
+
+def test_a_deployment_may_say_its_time_zone(tmp_path: Path) -> None:
+    assert Deployment.from_file(write(tmp_path)).time_zone is None
+
+    deployment = Deployment.from_file(write(tmp_path, time_zone="Europe/Madrid"))
+
+    assert deployment.time_zone == ZoneInfo("Europe/Madrid")
+
+
+def test_entries_that_expire_need_a_time_zone_to_count_their_days_in(tmp_path: Path) -> None:
+    with pytest.raises(
+        DeploymentError, match="FAIR-01 expire, so the deployment needs a time_zone"
+    ):
+        Deployment.from_file(write_with_the_fair(tmp_path))
+
+
+def test_an_office_entry_cannot_expire(tmp_path: Path) -> None:
+    path = write_with_the_fair(tmp_path, office_entry_ids=["FAIR-01"], time_zone="Europe/Madrid")
+
+    with pytest.raises(DeploymentError, match=r"Office entries cannot expire.*FAIR-01"):
+        Deployment.from_file(path)
+
+
+@pytest.mark.parametrize(
+    ("time_zone", "at", "day"),
+    [
+        # Madrid is an hour ahead of UTC in winter and two hours in summer.
+        ("Europe/Madrid", datetime(2027, 1, 28, 22, 59, 59, tzinfo=UTC), date(2027, 1, 28)),
+        ("Europe/Madrid", datetime(2027, 1, 28, 23, 0, tzinfo=UTC), date(2027, 1, 29)),
+        ("Europe/Madrid", datetime(2027, 4, 6, 21, 59, 59, tzinfo=UTC), date(2027, 4, 6)),
+        ("Europe/Madrid", datetime(2027, 4, 6, 22, 0, tzinfo=UTC), date(2027, 4, 7)),
+        (None, datetime(2027, 1, 28, 23, 30, tzinfo=UTC), date(2027, 1, 28)),
+    ],
+)
+def test_the_day_is_counted_in_the_deployments_time_zone_or_in_utc(
+    tmp_path: Path, time_zone: str | None, at: datetime, day: date
+) -> None:
+    deployment = Deployment.from_file(write(tmp_path, time_zone=time_zone))
+
+    assert deployment.day(at) == day
+
+
+def test_its_assistant_answers_from_the_entries_in_force_on_the_day(tmp_path: Path) -> None:
+    deployment = Deployment.from_file(write_with_the_fair(tmp_path, time_zone="Europe/Madrid"))
+    cites_the_fair = Generation(
+        "completed",
+        Draft(language="en", action="answer", text="On 28 January.", entry_ids=["FAIR-01"]),
+    )
+    model = ScriptedModel(cites_the_fair)
+
+    on_the_day = asyncio.run(
+        deployment.assistant(model, day=date(2027, 1, 28)).reply([Turn("user", "The fair?")])
+    )
+    assert '<entry id="FAIR-01">' in model.instructions
+    assert on_the_day.kind == "answer"
+
+    the_day_after = asyncio.run(
+        deployment.assistant(model, day=date(2027, 1, 29)).reply([Turn("user", "The fair?")])
+    )
+    assert "FAIR-01" not in model.instructions
+    assert (the_day_after.kind, the_day_after.rejection) == ("fallback", "unknown_entry")
+
+
+def test_a_moment_without_a_time_zone_is_refused(deployment: Deployment) -> None:
+    with pytest.raises(ValueError, match="without a time zone"):
+        deployment.day(datetime(2027, 1, 28, 23, 30))  # noqa: DTZ001 - the naive moment under test

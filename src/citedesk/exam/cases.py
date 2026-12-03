@@ -87,7 +87,10 @@ def _problem(cases: list[Case], knowledge: Knowledge) -> str | None:
     for case in cases:
         unknown = [entry_id for entry_id in case.entry_ids if entry_id not in knowledge]
         if unknown:
-            return f"{case.id} names entries the knowledge does not have: {', '.join(unknown)}."
+            names = ", ".join(unknown)
+            return (
+                f"{case.id} names entries that are not in the knowledge, or have expired: {names}."
+            )
         if case.expect != "answer" and case.entry_ids:
             return f"{case.id} does not expect an answer, so it names no entries."
     return None

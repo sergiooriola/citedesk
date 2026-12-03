@@ -7,6 +7,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Entries can expire: an entry with `expires`, a YYYY-MM-DD day, is no longer said once that
+  day ends in the deployment's new `time_zone`, which a deployment with such an entry has to
+  state. The service takes up each day's entries with its first reply after midnight there,
+  and an exam goes by the entries of the day it starts on. An office entry cannot expire,
+  since every hand-off cites one.
+
 ### Changed
 
 - An unsupported claim fails the exam only when it comes back in at least two runs of the

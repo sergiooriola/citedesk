@@ -1,11 +1,12 @@
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
 
-from citedesk import Draft, Generation, KnowledgeError, Turn, Usage
+from citedesk import Draft, Entry, Generation, Knowledge, KnowledgeError, Turn, Usage
 from citedesk.deployment import Access, Deployment, DeploymentError
 from citedesk.service import Clocks, Exchange, Parts, create_app
 from citedesk.service.access import Refusal
@@ -20,14 +21,16 @@ USAGE = Usage(input_tokens=100, output_tokens=20, cache_read_tokens=1000)
 
 
 class Model:
-    """A model that returns one set generation and records the conversations it was given."""
+    """A model that returns one set generation and records what it was given."""
 
     def __init__(self, generation: Generation) -> None:
         self.generation = generation
         self.conversations: list[Sequence[Turn]] = []
+        self.instructions: list[str] = []
 
-    async def generate(self, *, instructions: str, turns: Sequence[Turn]) -> Generation:  # noqa: ARG002
+    async def generate(self, *, instructions: str, turns: Sequence[Turn]) -> Generation:
         self.conversations.append(turns)
+        self.instructions.append(instructions)
         return self.generation
 
 
@@ -51,7 +54,7 @@ class Recorder:
 
 
 class Service:
-    """The service of the test deployment, with a clock and a calendar the test moves."""
+    """The service of the test deployment, with clocks and a calendar the test moves."""
 
     def __init__(
         self,
@@ -63,8 +66,9 @@ class Service:
     ) -> None:
         self.now = 1000.0
         self.day = date(2026, 10, 10)
+        self.moment = datetime(2026, 10, 10, 12, tzinfo=UTC)
         self.model = Model(generation or Generation("completed", ANSWER, USAGE))
-        clocks = Clocks(seconds=lambda: self.now, today=lambda: self.day)
+        clocks = Clocks(seconds=lambda: self.now, today=lambda: self.day, now=lambda: self.moment)
         self.recorder = Recorder()
         parts = Parts(gate=gate, recorder=self.recorder if recorded else None, clocks=clocks)
         self.client = TestClient(create_app(deployment, self.model, key=KEY, parts=parts))
@@ -285,6 +289,33 @@ def test_once_the_days_budget_is_spent_every_reply_is_the_fallback(deployment: D
     service.day = date(2026, 10, 11)
     service.now += 60
     assert service.ask(client="c")[1]["kind"] == "answer"
+
+
+def test_an_entry_stops_being_said_when_its_last_day_ends_where_the_deployment_is(
+    deployment: Deployment,
+) -> None:
+    fair = Entry(
+        id="FAIR-01", question="When?", answer="On 10 October.", expires=date(2026, 10, 10)
+    )
+    dated = replace(
+        deployment,
+        knowledge=Knowledge([fair, *deployment.knowledge]),
+        time_zone=ZoneInfo("Europe/Madrid"),
+    )
+    cites_the_fair = Draft(
+        language="en", action="answer", text="On 10 October.", entry_ids=["FAIR-01"]
+    )
+    service = Service(dated, Generation("completed", cites_the_fair, USAGE))
+
+    # 23:59 in Madrid, two hours ahead of UTC in October.
+    service.moment = datetime(2026, 10, 10, 21, 59, tzinfo=UTC)
+    assert service.ask()[1]["kind"] == "answer"
+    assert '<entry id="FAIR-01">' in service.model.instructions[-1]
+
+    service.moment = datetime(2026, 10, 10, 22, 0, tzinfo=UTC)
+    _, body = service.ask()
+    assert (body["kind"], body["reason"]) == ("fallback", "unknown_entry")
+    assert "FAIR-01" not in service.model.instructions[-1]
 
 
 def test_a_deployment_without_prices_cannot_be_served(deployment: Deployment) -> None:

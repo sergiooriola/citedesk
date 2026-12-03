@@ -220,6 +220,23 @@ def test_a_file_that_cannot_be_used_exits_with_two_and_says_which(
     assert capsys.readouterr().err == message
 
 
+def test_an_exam_case_that_names_an_expired_entry_exits_with_two(
+    files: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    expired = (
+        '{"id": "FAIR-01", "question": "When?", "answer": "In 2020.", "expires": "2020-01-31"}\n'
+    )
+    (files / "entries.jsonl").write_text(ENTRIES + expired, encoding="utf-8")
+    dated = DEPLOYMENT | {"time_zone": "Europe/Madrid"}
+    (files / "deployment.json").write_text(json.dumps(dated), encoding="utf-8")
+    write_cases(files, {"id": "FAIR", "ask": "When?", "expect": "answer", "entry_ids": ["FAIR-01"]})
+
+    assert exam(files) == 2
+    assert "FAIR names entries that are not in the knowledge, or have expired: FAIR-01" in (
+        capsys.readouterr().err
+    )
+
+
 def test_a_missing_file_exits_with_two(files: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (files / "cases.jsonl").unlink()
 

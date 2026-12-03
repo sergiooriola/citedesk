@@ -72,6 +72,20 @@ Every reply has to rest on an entry, a greeting included. So a deployment's entr
 should have one about the assistant itself ("Who am I talking to?"): without it, "hello" can
 only rest on the office entries, and the assistant answers a greeting with a telephone number.
 
+An entry whose answer stops being true on a known day, such as the date of an event, says so
+with `expires`, the last day it may be said:
+
+```json
+{"id": "EVENTS-01", "question": "When is the open day?", "answer": "On Saturday 6 March, from 10:00.", "expires": "2027-03-06"}
+```
+
+The assistant stops answering from it when that day ends in the deployment's `time_zone`, an
+IANA name such as `Europe/London`, which a deployment with an expiring entry has to state.
+The service, which runs for days, takes up the new day's entries with its first reply after
+midnight: a reply goes by the entries in force when the service hands the question to the
+model, and what was already said in a conversation stays in it. An exam goes by the entries of the day it starts
+on. Office entries cannot expire: every hand-off cites one.
+
 The same from the command line, with your API key in `.env`:
 
 ```sh

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Annotated, Self
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -154,6 +156,7 @@ class _File(BaseModel):
     prices: Prices | None = None
     access: Access | None = None
     records: Records | None = None
+    time_zone: ZoneInfo | None = None
 
 
 @dataclass(frozen=True)
@@ -161,6 +164,8 @@ class Deployment:
     """What makes an assistant the assistant of one organisation.
 
     The exam and the service read the same file, so what is examined is what is served.
+    `time_zone` is where the organisation's days are counted, so that an entry expires at
+    the end of its last day there; a deployment with an entry that expires needs one.
     """
 
     knowledge: Knowledge
@@ -173,6 +178,28 @@ class Deployment:
     prices: Prices | None = None
     access: Access | None = None
     records: Records | None = None
+    time_zone: ZoneInfo | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse expiring entries that the deployment could not keep to.
+
+        Raises:
+            DeploymentError: If an entry expires and there is no time zone to count its
+                days in, or an office entry expires: every hand-off cites one.
+        """
+        expiring = [entry.id for entry in self.knowledge if entry.expires is not None]
+        if expiring and self.time_zone is None:
+            message = (
+                f"Entries {', '.join(expiring)} expire, so the deployment needs a time_zone "
+                "to count their days in, such as Europe/Madrid."
+            )
+            raise DeploymentError(message)
+        office = [entry_id for entry_id in self.office_entry_ids if entry_id in expiring]
+        if office:
+            message = (
+                f"Office entries cannot expire: every hand-off cites one ({', '.join(office)})."
+            )
+            raise DeploymentError(message)
 
     @classmethod
     def from_file(cls, path: Path) -> Deployment:
@@ -180,9 +207,10 @@ class Deployment:
 
         The file has `knowledge` (the path of the entries file, relative to this one),
         `office_entry_ids`, `fallback` and, optionally, `rules`, `model`, `effort`, `limits`,
-        `prices`, `access` and `records`. The service needs the prices: without them it
-        cannot keep to a budget. Without `access` it replies to whoever reaches it, and
-        without `records` it keeps nothing of what is said.
+        `prices`, `access`, `records` and `time_zone`, an IANA name such as Europe/Madrid.
+        The service needs the prices: without them it cannot keep to a budget. Without
+        `access` it replies to whoever reaches it, and without `records` it keeps nothing of
+        what is said.
 
         Raises:
             DeploymentError: If the file is not a valid deployment.
@@ -204,17 +232,38 @@ class Deployment:
             file.prices,
             file.access,
             file.records,
+            file.time_zone,
         )
 
-    def assistant(self, model: Model) -> Assistant:
-        """Build this deployment's assistant on top of a model.
+    def day(self, at: datetime | None = None) -> date:
+        """Say which day it is in the deployment's time zone, or in UTC without one.
+
+        Args:
+            at: The moment, with its time zone. Now when absent.
+
+        Raises:
+            ValueError: If the moment has no time zone: it would be read in the computer's.
+        """
+        at = datetime.now(UTC) if at is None else at
+        if at.utcoffset() is None:
+            message = "A moment without a time zone cannot be placed in a day."
+            raise ValueError(message)
+        return at.astimezone(self.time_zone or UTC).date()
+
+    def assistant(self, model: Model, *, day: date | None = None) -> Assistant:
+        """Build this deployment's assistant on top of a model, with the entries of a day.
+
+        Args:
+            model: The model the assistant runs on.
+            day: The entries it answers from are those in force on this day: today, in
+                the deployment's time zone, when absent.
 
         Raises:
             KnowledgeError: If an office entry is not in the knowledge.
         """
         return Assistant(
             model=model,
-            knowledge=self.knowledge,
+            knowledge=self.knowledge.on(self.day() if day is None else day),
             office_entry_ids=self.office_entry_ids,
             fallback=self.fallback,
             rules=self.rules,
