@@ -26,6 +26,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `citedesk serve` no longer writes uvicorn's access log. Behind a proxy it recorded the
+  address of everyone who wrote to the service, from `X-Forwarded-For`, in the system log;
+  the service's own line for each reply stays.
 - A reply that the output limit cuts short in the middle of its JSON is rejected as
   truncated, with its cost counted, instead of failing the request: the service answered
   with an error rather than the fallback, and `citedesk exam` stopped with a

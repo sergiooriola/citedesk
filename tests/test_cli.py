@@ -333,6 +333,7 @@ def test_serve_starts_the_service_of_the_deployment(
 
     assert status == 0
     assert (Server.config.host, Server.config.port) == ("127.0.0.1", 8123)
+    assert Server.config.access_log is False
     assert Model.options["model"] == "the-model"
     assert Model.options["effort"] == "medium"
     client = TestClient(Server.config.app)  # type: ignore[arg-type]
