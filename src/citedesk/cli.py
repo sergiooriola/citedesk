@@ -186,7 +186,10 @@ async def _serve(args: argparse.Namespace) -> int:
     app = create_app(deployment, model, key=key, parts=Parts(recorder=recorder))
     # Uvicorn sets up only its own loggers; this shows the service's line for each reply.
     logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(message)s")
-    await uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port)).serve()
+    # No access log: uvicorn's would record the address of everyone who writes, taken from the
+    # proxy's X-Forwarded-For, and the service's own line for each reply already says what happened.
+    config = uvicorn.Config(app, host=args.host, port=args.port, access_log=False)
+    await uvicorn.Server(config).serve()
     return 0
 
 
